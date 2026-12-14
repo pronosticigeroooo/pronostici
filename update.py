@@ -28,6 +28,20 @@ MIN_VALUE = 0.03      # valore minimo per consigliare una giocata
 MIN_PROB = 0.30       # probabilita' minima per consigliare una giocata
 
 
+def load_blend():
+    """Parametri tarati dal backtest settimanale (blend.json). Se manca, valori prudenti di partenza."""
+    try:
+        return json.load(open("blend.json", encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+BLEND = load_blend()
+RHO = BLEND.get("rho", -0.08)        # correzione Dixon-Coles per 0-0 e 1-1 (piu' pareggi)
+W_1X2 = BLEND.get("w_1x2", 0.6)      # peso delle quote di mercato nel mix per l'esito 1X2
+W_OU = BLEND.get("w_ou", 0.6)        # peso delle quote di mercato per Under/Over e Gol
+
+
 def get(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=60) as r:
@@ -163,20 +177,43 @@ def predict(model, h, a, r):
     return predict_l(lh, la, h, a, r)
 
 
+def tau(i, j, lh, la, rho):
+    if i == 0 and j == 0: return 1 - lh * la * rho
+    if i == 0 and j == 1: return 1 + lh * rho
+    if i == 1 and j == 0: return 1 + la * rho
+    if i == 1 and j == 1: return 1 - rho
+    return 1.0
+
+
+def grid(lh, la, rho=None):
+    rho = RHO if rho is None else rho
+    pi, pj = [pois(lh, i) for i in range(10)], [pois(la, j) for j in range(10)]
+    cells = [(i, j, pi[i] * pj[j] * tau(i, j, lh, la, rho)) for i in range(10) for j in range(10)]
+    s = sum(c[2] for c in cells)
+    return [(i, j, p / s) for i, j, p in cells]
+
+
+def score_probs(lh, la, rho=None):
+    H = D = A = o = b = 0.0
+    for i, j, p in grid(lh, la, rho):
+        if i > j: H += p
+        elif i < j: A += p
+        else: D += p
+        if i + j > 2: o += p
+        if i > 0 and j > 0: b += p
+    return H, D, A, o, b
+
+
 def predict_l(lh, la, h, a, r):
     H = D = A = o = b = 0.0
     sc = []
-    for i in range(10):
-        for j in range(10):
-            p = pois(lh, i) * pois(la, j)
-            if i > j: H += p
-            elif i < j: A += p
-            else: D += p
-            if i + j > 2: o += p
-            if i > 0 and j > 0: b += p
-            sc.append([f"Risultato {i}-{j}", "Risultato esatto", p, None])
-    s = H + D + A
-    H, D, A, o, b = H / s, D / s, A / s, o / s, b / s
+    for i, j, p in grid(lh, la):
+        if i > j: H += p
+        elif i < j: A += p
+        else: D += p
+        if i + j > 2: o += p
+        if i > 0 and j > 0: b += p
+        sc.append([f"Risultato {i}-{j}", "Risultato esatto", p, None])
     picks = [
         ["1 " + h, "Esito finale", H, odd(r, "H")], ["X", "Esito finale", D, odd(r, "D")],
         ["2 " + a, "Esito finale", A, odd(r, "A")],
@@ -209,6 +246,8 @@ def predict_l(lh, la, h, a, r):
         "rec": None if not rec else {"weak": weak, "label": rec[0], "key": rec[4], "market": rec[1], "p": rd(rec[2]), "odd": rec[3],
                                       "v": rd(rec[2] * rec[3] - 1) if rec[3] else None},
         "conf": rd(max(x[2] for x in core)),
+        "lam": [round(lh, 3), round(la, 3)],
+        "pv": [rd(H), rd(D), rd(A), rd(o), rd(b)],
         "top": (lambda t: {"label": t[0], "market": t[1], "p": rd(t[2]), "key": t[4]})(max(picks, key=lambda x: x[2])),
     }
 
@@ -284,7 +323,7 @@ def update_history(out, res, today, extra_res=None):
     for x in out:
         i = f"{x['c']}|{x['d']}|{x['h']}|{x['a']}"
         if x["d"] > t0 or i not in hist:      # fino al giorno prima la previsione si aggiorna, poi si congela
-            hist[i] = {k: x.get(k) for k in ("c", "co", "fl", "lg", "d", "t", "h", "a", "top", "hl", "al")}
+            hist[i] = {k: x.get(k) for k in ("c", "co", "fl", "lg", "d", "t", "h", "a", "top", "hl", "al", "pv", "mk")}
     idx = {}
     for c, ms in res.items():
         for x in ms:

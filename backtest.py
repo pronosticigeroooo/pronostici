@@ -2,7 +2,7 @@
 """BACKTEST TEMPORANEO (da eliminare dopo l'uso: questo file, backtest.yml e docs/backtest.html).
 Simula le ultime 2 stagioni concluse: per ogni partita il modello usa solo i dati precedenti,
 poi confronta previsioni, bookmaker e profitto delle giocate consigliate."""
-import os
+import json, os
 from datetime import date, timedelta
 import update as U
 
@@ -105,6 +105,48 @@ def merge(a, b):
             a["cal"][i][j] += b["cal"][i][j]
 
 
+def collect(res):
+    rows = []
+    for x, pr in res:
+        hg, ag = x["hg"], x["ag"]
+        y = 0 if hg > ag else 1 if hg == ag else 2
+        od = [U.odd(x["r"], k) for k in ("H", "D", "A")]
+        mk3 = None
+        if all(od):
+            inv = [1 / o for o in od]
+            tt = sum(inv)
+            mk3 = [v / tt for v in inv]
+        ou = [U.odd(x["r"], ">2.5"), U.odd(x["r"], "<2.5")]
+        mko = (1 / ou[0]) / (1 / ou[0] + 1 / ou[1]) if all(ou) else None
+        rows.append((pr["lam"], y, hg + ag > 2, mk3, mko))
+    return rows
+
+
+def fit_blend(rows):
+    """Sceglie correzione dei pareggi (rho) e peso del mercato che minimizzano l'errore (Brier) sulle partite simulate."""
+    b3 = lambda p, y: sum((p[i] - (1 if i == y else 0)) ** 2 for i in range(3))
+    bo = lambda p, o: (p - (1 if o else 0)) ** 2
+    best = None
+    for rho in (0.0, -0.05, -0.10, -0.15, -0.20):
+        tot = 0.0
+        for lam, y, ov, mk3, mko in rows:
+            H, D, A, o, b = U.score_probs(lam[0], lam[1], rho)
+            tot += b3((H, D, A), y) + bo(o, ov)
+        if best is None or tot < best[0]:
+            best = (tot, rho)
+    rho = best[1]
+    pm = [U.score_probs(r[0][0], r[0][1], rho) for r in rows]
+    r1 = [(p, r[1], r[3]) for p, r in zip(pm, rows) if r[3]]
+    r2 = [(p[3], r[2], r[4]) for p, r in zip(pm, rows) if r[4] is not None]
+    grid = lambda cost: min((cost(w / 10), w / 10) for w in range(11))[1]
+    c1 = lambda w: sum(b3([w * m + (1 - w) * q for m, q in zip(mk, p[:3])], y) for p, y, mk in r1) / max(len(r1), 1)
+    c2 = lambda w: sum(bo(w * mk + (1 - w) * p, o) for p, o, mk in r2) / max(len(r2), 1)
+    w1, wo = grid(c1), grid(c2)
+    return {"rho": rho, "w_1x2": w1, "w_ou": wo, "n": len(rows), "n_mercato": len(r1),
+            "brier_modello": round(c1(0.0), 4), "brier_mercato": round(c1(1.0), 4), "brier_mix": round(c1(w1), 4),
+            "aggiornato": date.today().isoformat()}
+
+
 def line(name, s):
     nb = s["nb"] or 1
     b = s["bets"]
@@ -121,20 +163,31 @@ def table(head, rows):
 
 def main():
     data = load_all(date.today())
-    out = {}
+    out, allrows = {}, []
     for name, v in VARIANTS.items():
         tot, rows = new(), []
+        last = name == list(VARIANTS)[-1]
         for c, ms in data.items():
             res = run_league(list(ms), v)
             if len(res) < 50:
                 continue
             s = stats(res)
+            if last:
+                allrows += collect(res)
             merge(tot, s)
             co, lg = U.LEAGUES[c]
             rows.append(line(f"{co} - {lg}", s))
         out[name] = (tot, rows)
         print(name, line("TOTALE", tot))
     names = list(VARIANTS)
+    bl, calhtml = None, ""
+    if len(allrows) >= int(os.environ.get("BT_MIN_ROWS", 1000)):
+        bl = fit_blend(allrows)
+        json.dump({k: bl[k] for k in ("rho", "w_1x2", "w_ou", "n", "aggiornato")}, open("blend.json", "w", encoding="utf-8"))
+        calhtml = (f"<h2>Taratura automatica</h2><p>Il sito ora mescola il modello con il mercato usando questi valori (aggiornati da questo test): "
+                   f"peso del mercato per l'esito <b>{bl['w_1x2']:.0%}</b>, per Under/Over e Gol <b>{bl['w_ou']:.0%}</b>, correzione dei pareggi <b>{bl['rho']}</b>.</p>"
+                   f"<p>Errore sull'esito 1X2 (Brier, più basso = meglio) su {bl['n_mercato']} partite: modello <b>{bl['brier_modello']}</b>, mercato <b>{bl['brier_mercato']}</b>, mix <b>{bl['brier_mix']}</b>.</p>")
+        print("taratura:", bl)
     (t0, _), (t1, r1) = out[names[0]], out[names[1]]
     f = lambda t: t["brm"] / (t["nb"] or 1)
     roi = lambda t: 100 * t["profit"] / t["bets"] if t["bets"] else 0
@@ -153,7 +206,7 @@ table{{border-collapse:collapse;width:100%;font-size:.82rem}}td,th{{padding:5px 
 .v{{background:#e3f6ec;padding:10px;border-radius:8px}}</style></head><body>
 <h1>Backtest (ultime 2 stagioni concluse)</h1><p class="v"><b>{verdict}</b></p>
 <p>Brier: più basso = previsioni migliori. Esito: % di 1X2 indovinati. Giocate: quelle che l'app avrebbe consigliato, puntata 1 e quote medie di mercato. ROI: profitto medio per puntata.</p>
-<h2>Confronto</h2>{table(head, [line(n, out[n][0]) for n in names])}
+{calhtml}<h2>Confronto</h2>{table(head, [line(n, out[n][0]) for n in names])}
 <h2>Dettaglio per campionato ({names[1]})</h2>{table(head, r1)}
 <h2>Affidabilità delle percentuali ({names[1]})</h2><p>Per la scommessa a probabilità più alta di ogni partita: la % stimata dovrebbe somigliare alla % realmente vinta.</p>
 {table(["Fascia", "Partite", "Stimata", "Vinta"], cal)}</body></html>"""

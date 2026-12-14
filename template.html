@@ -36,6 +36,10 @@ main{max-width:640px;margin:0 auto;padding:10px}
 .mw+.mw{border-top:1px solid var(--bd)}
 summary{display:grid;grid-template-columns:28px 46px minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px;cursor:pointer;list-style:none;min-height:56px}
 summary::-webkit-details-marker{display:none}
+.chip{display:inline-block;border-radius:999px;padding:1px 8px;font-size:.7rem;font-weight:700;margin-left:6px;vertical-align:middle}
+.chip.g{background:var(--okbg);color:var(--ok)}.chip.r{background:#fde8e8;color:var(--red)}.chip.b{background:#e8eef9;color:#2f5fb3}
+.sr{cursor:pointer}
+.mname{width:100%;height:42px;border:1px solid var(--bd);border-radius:8px;padding:0 10px;font-size:1rem;margin:6px 0}
 .nock{grid-template-columns:46px minmax(0,1fr) auto}
 .bx2{display:flex;align-items:center;gap:6px}
 .sm3{display:grid;grid-template-columns:28px 46px minmax(0,1fr);gap:8px;align-items:center;padding:10px}
@@ -133,8 +137,14 @@ const NEXT=DATA.matches,DONE=DATA.done||[];
 const DM={};DONE.forEach(e=>{DM[mid(e)]=e});
 const jget=(k,d)=>{try{return JSON.parse(localStorage.getItem(k)||"null")||d}catch(e){return d}};
 const jset=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-let SEL=jget("pc_sel",{}),MAS=jget("pc_mas2",{cap:100,n:5,k:3,q:2,odds:[],res:[]});
-const save=()=>jset("pc_sel",SEL),saveM=()=>jset("pc_mas2",MAS);
+let SEL=jget("pc_sel",{});
+const save=()=>jset("pc_sel",SEL);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+let MS=jget("pc_mas3",null),MASMSG="";
+if(!MS){const o=jget("pc_mas2",null);MS={list:o&&o.cap?[Object.assign({id:uid(),name:"Sequenza 1",created:Date.now(),upd:Date.now()},o)]:[]}}
+const saveM=()=>jset("pc_mas3",MS);
+const newSeries=()=>({id:uid(),name:"Sequenza "+(MS.list.length+1),cap:100,n:5,k:3,q:2,odds:[],res:[],created:Date.now(),upd:Date.now()});
+const curS=()=>MS.list.find(x=>x.id===sel);
 const PS=30,LIVE_MIN=150,SHOW_SEL=false;   // SHOW_SEL=true riattiva spunte, menu dei pronostici e scheda Selezionate
 if(SHOW_SEL)$("tsel").hidden=false;
 let mode="next",sel="",lg="",page=1,LIVE={},LIVE_RAW="";
@@ -267,15 +277,15 @@ function renderDone(){
   $("list").innerHTML=head+first+days.map(d=>{const dd=all.filter(m=>m.d===d),w=dd.filter(m=>m.won).length;
     return `<div class="dh">${dayName(d)}<span>${w} vinte · ${dd.length-w} perse</span></div>`+grp(sl.filter(m=>m.d===d)).map(x=>card(x,rowDone)).join("")}).join("");
 }
-function masEvents(){const e=[];for(let i=0;i<MAS.n;i++)e.push({odd:MAS.odds[i]||MAS.q,res:MAS.res[i]===undefined?null:MAS.res[i]});return e}
-function masPlan(){
-  const ev=masEvents(),N=ev.length,K=Math.max(1,Math.min(Math.round(MAS.k)||1,N));
-  if(!(N>=1)||!(MAS.cap>0))return{err:"Inserisci un capitale e almeno un evento."};
+function masEvents(S){const e=[];for(let i=0;i<S.n;i++)e.push({odd:S.odds[i]||S.q,res:S.res[i]===undefined?null:S.res[i]});return e}
+function masPlan(S){
+  const ev=masEvents(S),N=ev.length,K=Math.max(1,Math.min(Math.round(S.k)||1,N));
+  if(!(N>=1)||!(S.cap>0))return{err:"Inserisci un capitale e almeno un evento."};
   if(ev.some(e=>!(e.odd>1)))return{err:"Inserisci per ogni evento una quota maggiore di 1."};
   const V=Array.from({length:N+1},()=>Array(K+1).fill(0));
   for(let i=0;i<=N;i++)V[i][0]=1;
   for(let i=N-1;i>=0;i--){const q=ev[i].odd;for(let k=1;k<=K;k++)V[i][k]=V[i+1][k]*(1-1/q)+V[i+1][k-1]/q}
-  let c=MAS.cap,k=K,w=0,l=0;const rows=[];
+  let c=S.cap,k=K,w=0,l=0;const rows=[];
   for(let i=0;i<N;i++){
     const q=ev[i].odd,r=ev[i].res;
     if(k===0){rows.push({q,stake:0,note:"Obiettivo raggiunto: non giocare",c});continue}
@@ -284,22 +294,41 @@ function masPlan(){
     let c2=c;if(r===true){c2=c+stake*(q-1);k--;w++}else if(r===false){c2=c-stake;l++}
     rows.push({q,stake,c:c2,r});c=c2;
   }
-  return{rows,K,N,T:MAS.cap/V[0][K],c,k,w,l};
+  return{rows,K,N,T:S.cap/V[0][K],c,k,w,l};
+}
+function masStatus(P){return P.k===0?["Obiettivo raggiunto","g"]:(P.N-(P.w+P.l)<P.k?["Non raggiunto","r"]:["In corso","b"])}
+function renderMasList(){
+  const L=MS.list.slice().sort((a,b)=>b.upd-a.upd);
+  let h=`<div class="card0"><b>Le mie sequenze Masaniello</b><div class="mu">Ogni sequenza resta salvata su questo dispositivo: puoi crearne quante vuoi e riaprirle quando vuoi.</div><div><button class="bt" data-act="new">+ Nuova sequenza</button></div></div>`;
+  if(!L.length)h+='<div class="mu">Nessuna sequenza salvata. Creane una con “Nuova sequenza”.</div>';
+  L.forEach(S=>{
+    const P=masPlan(S),d=new Date(S.created).toLocaleDateString("it-IT",{day:"numeric",month:"short",year:"numeric"});
+    const st=P.err?["Dati incompleti","r"]:masStatus(P);
+    h+=`<div class="card0 sr" data-act="open" data-id="${esc(S.id)}"><b>${esc(S.name||"Sequenza")}</b><span class="chip ${st[1]}">${st[0]}</span>
+    <div class="mu">${S.n} eventi, ${S.k} da vincere · quota media ${f2(S.q)} · creata il ${d}</div>
+    ${P.err?"":`<div>Capitale ${eur(S.cap)} → obiettivo <b>${eur(P.T)}</b> · attuale <b>${eur(P.c)}</b></div><div class="mu">Giocate: ${P.w} vinte · ${P.l} perse su ${P.N}</div>`}
+    <div><button class="bt sc2" data-act="dup" data-id="${esc(S.id)}">Copia</button><button class="bt sc2" data-act="del" data-id="${esc(S.id)}">Elimina</button></div></div>`});
+  h+=`<div class="card0"><div class="mu">Backup: copia le tue sequenze per conservarle o spostarle su un altro dispositivo.</div><button class="bt sc2" data-act="bk">Copia backup</button><button class="bt sc2" data-act="rs">Ripristina da backup</button></div>`;
+  $("list").innerHTML=h;
 }
 function renderMas(){
   $("sum").textContent="";$("pg").innerHTML="";
-  const P=masPlan();
-  let h=`<div class="card0"><b>Calcolatore Masaniello</b>
+  const S=curS();
+  if(!S){sel="";return renderMasList()}
+  const P=masPlan(S);
+  let h=`<div class="card0"><button class="bt sc2" data-act="back">‹ Le mie sequenze</button>
+  <label class="fld" style="display:flex;margin-right:0">Nome della sequenza<input class="mname" placeholder="Es. Weekend Serie A" value="${esc(S.name||"")}"></label>
   <div class="mu">Calcola la puntata di ogni evento per raggiungere l’obiettivo se vinci il numero di eventi richiesto. È un metodo di gestione del capitale: non aumenta la probabilità di vincere.</div>
-  <div class="mrow2"><label class="fld">Capitale (€)<input class="mc" inputmode="decimal" value="${MAS.cap}"></label><label class="fld">Numero eventi<input class="mn" inputmode="numeric" value="${MAS.n}"></label><label class="fld">Eventi da vincere<input class="mk" inputmode="numeric" value="${MAS.k}"></label><label class="fld">Quota media<input class="mq0" inputmode="decimal" value="${MAS.q}"></label></div>
-  <div><button class="bt" data-act="calc">Calcola</button><button class="bt sc2" data-act="clr">Azzera esiti</button><button class="bt sc2" data-act="reset">Nuova serie</button></div></div>`;
+  <div class="mrow2"><label class="fld">Capitale (€)<input class="mc" inputmode="decimal" value="${S.cap}"></label><label class="fld">Numero eventi<input class="mn" inputmode="numeric" value="${S.n}"></label><label class="fld">Eventi da vincere<input class="mk" inputmode="numeric" value="${S.k}"></label><label class="fld">Quota media<input class="mq0" inputmode="decimal" value="${S.q}"></label></div>
+  <div><button class="bt" data-act="save">Salva</button><button class="bt sc2" data-act="clr">Azzera esiti</button><button class="bt sc2" data-act="dup" data-id="${esc(S.id)}">Copia</button><button class="bt sc2" data-act="del" data-id="${esc(S.id)}">Elimina</button> ${MASMSG?`<span class="mu">${MASMSG}</span>`:""}</div><div class="mu">Si salva da solo a ogni modifica.</div></div>`;
   if(P.err)h+=`<div class="card0">${P.err}</div>`;
   else{
-    h+=`<div class="card0"><div class="cnt"><div><b>${eur(MAS.cap)}</b><span>Capitale</span></div><div class="g"><b>${eur(P.T)}</b><span>Obiettivo</span></div><div><b>${eur(P.c)}</b><span>Attuale</span></div><div><b>${P.w}/${P.l}</b><span>Vinte/Perse</span></div></div>
-    <div class="mu">Profitto previsto se vinci ${P.K} eventi su ${P.N}: <b>${eur(P.T-MAS.cap)}</b> (${((P.T/MAS.cap-1)*100).toFixed(0)}%). Vittorie ancora da fare: <b>${P.k}</b>.</div></div>`;
+    const st=masStatus(P);
+    h+=`<div class="card0"><div class="cnt"><div><b>${eur(S.cap)}</b><span>Capitale</span></div><div class="g"><b>${eur(P.T)}</b><span>Obiettivo</span></div><div><b>${eur(P.c)}</b><span>Attuale</span></div><div><b>${P.w}/${P.l}</b><span>Vinte/Perse</span></div></div>
+    <div class="mu">Stato: <span class="chip ${st[1]}">${st[0]}</span> · profitto previsto se vinci ${P.K} eventi su ${P.N}: <b>${eur(P.T-S.cap)}</b> (${((P.T/S.cap-1)*100).toFixed(0)}%). Vittorie ancora da fare: <b>${P.k}</b>.</div></div>`;
     h+=`<div class="card0">`+P.rows.map((r,i)=>`<div class="mr"><div class="mrow"><b>#${i+1}</b><label class="fld">Quota<input class="mqi" data-i="${i}" inputmode="decimal" value="${r.q}"></label><span>Puntata <b>${r.stake>0?eur(r.stake):"—"}</b></span><span class="mu">Vincita ${r.stake>0?eur(r.stake*r.q):"—"}</span></div><div class="mrow"><button class="ob w${r.r===true?" on":""}" data-act="win" data-i="${i}">Vinta</button><button class="ob l${r.r===false?" on":""}" data-act="loss" data-i="${i}">Persa</button><span class="mu">Capitale dopo: ${eur(r.c)}</span></div>${r.note?`<div class="mu">${r.note}</div>`:""}</div>`).join("")+`</div>`;
   }
-  $("list").innerHTML=h;
+  $("list").innerHTML=h;MASMSG="";
 }
 function render(){
   nsel();grade();
@@ -334,12 +363,24 @@ function toggle(id){
 }
 const num=v=>parseFloat(String(v).replace(",","."));
 function masAct(b){
-  const a=b.dataset.act,i=+b.dataset.i;
-  if(a==="win")MAS.res[i]=MAS.res[i]===true?null:true;
-  else if(a==="loss")MAS.res[i]=MAS.res[i]===false?null:false;
-  else if(a==="clr"){MAS.res=[]}
-  else if(a==="reset"){if(!confirm("Iniziare una nuova serie?"))return;MAS.res=[];MAS.odds=[]}
-  saveM();renderMas();
+  const a=b.dataset.act,i=+b.dataset.i,id=b.dataset.id,S=curS();
+  const find=()=>MS.list.find(y=>y.id===(id||sel));
+  if(a==="new"){const n=newSeries();MS.list.push(n);saveM();sel=n.id;page=1;nav();renderMas();window.scrollTo(0,0);return}
+  if(a==="open"){sel=id;page=1;nav();renderMas();window.scrollTo(0,0);return}
+  if(a==="back"){sel="";nav();renderMas();window.scrollTo(0,0);return}
+  if(a==="del"){const x=find();if(!x||!confirm("Eliminare la sequenza “"+(x.name||"senza nome")+"”?"))return;MS.list=MS.list.filter(y=>y!==x);saveM();if(sel===x.id){sel="";nav()}renderMas();return}
+  if(a==="dup"){const x=find();if(!x)return;const c=JSON.parse(JSON.stringify(x));c.id=uid();c.name=(x.name||"Sequenza")+" (copia)";c.res=[];c.created=c.upd=Date.now();MS.list.push(c);saveM();MASMSG="Copia creata";renderMas();return}
+  if(a==="bk"){const t=JSON.stringify(MS);
+    if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(()=>alert("Backup copiato: incollalo in una nota o in un messaggio per conservarlo.")).catch(()=>prompt("Copia questo testo:",t));
+    else prompt("Copia questo testo:",t);return}
+  if(a==="rs"){const t=prompt("Incolla qui il backup:");if(!t)return;
+    try{const o=JSON.parse(t);let n=0;(o.list||[]).forEach(x=>{if(x&&x.id&&x.cap&&!MS.list.some(y=>y.id===x.id)){MS.list.push(x);n++}});saveM();alert(n+" sequenze ripristinate.");renderMas()}catch(e){alert("Backup non valido.")}return}
+  if(!S)return;
+  if(a==="win")S.res[i]=S.res[i]===true?null:true;
+  else if(a==="loss")S.res[i]=S.res[i]===false?null:false;
+  else if(a==="clr")S.res=[];
+  else if(a==="save")MASMSG="Salvata ✓";
+  S.upd=Date.now();saveM();renderMas();
 }
 $("list").addEventListener("click",e=>{
   const c=e.target.closest(".ck");if(c){e.preventDefault();e.stopPropagation();toggle(c.dataset.id);return}
@@ -347,14 +388,16 @@ $("list").addEventListener("click",e=>{
 $("list").addEventListener("change",e=>{
   const t=e.target,s=t.closest&&t.closest(".ps");
   if(s){const x=SEL[s.dataset.id];if(!x)return;const p=s.value===""?null:x.pk[+s.value];x.pick=p?{label:p[0],market:p[1],p:p[2],odd:p[3]}:null;save();return}
-  const c=t.classList,v=num(t.value);
-  if(c.contains("mc")){MAS.cap=v>0?v:0}
-  else if(c.contains("mn")){MAS.n=Math.max(1,Math.min(30,Math.round(v)||1));MAS.k=Math.min(MAS.k,MAS.n);MAS.res=MAS.res.slice(0,MAS.n);MAS.odds=MAS.odds.slice(0,MAS.n)}
-  else if(c.contains("mk")){MAS.k=Math.max(1,Math.min(MAS.n,Math.round(v)||1))}
-  else if(c.contains("mq0")){MAS.q=v>1?v:2;MAS.odds=[]}
-  else if(c.contains("mqi")){MAS.odds[+t.dataset.i]=v>1?v:0}
+  const c=t.classList,v=num(t.value),S=curS();
+  if(!S)return;
+  if(c.contains("mname")){S.name=t.value.trim()||"Sequenza"}
+  else if(c.contains("mc")){S.cap=v>0?v:0}
+  else if(c.contains("mn")){S.n=Math.max(1,Math.min(30,Math.round(v)||1));S.k=Math.min(S.k,S.n);S.res=S.res.slice(0,S.n);S.odds=S.odds.slice(0,S.n)}
+  else if(c.contains("mk")){S.k=Math.max(1,Math.min(S.n,Math.round(v)||1))}
+  else if(c.contains("mq0")){S.q=v>1?v:2;S.odds=[]}
+  else if(c.contains("mqi")){S.odds[+t.dataset.i]=v>1?v:0}
   else return;
-  saveM();renderMas();
+  S.upd=Date.now();saveM();renderMas();
 });
 $("list").addEventListener("toggle",e=>{if(e.target.open)document.querySelectorAll("#list details.m[open]").forEach(d=>{if(d!==e.target)d.open=false})},true);
 $("pg").onclick=e=>{const b=e.target.closest("button");if(!b||b.disabled)return;page+=b.dataset.d==="n"?1:-1;nav();render();window.scrollTo(0,0)};

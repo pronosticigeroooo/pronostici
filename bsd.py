@@ -129,26 +129,63 @@ def theirs(mk):
         return None
 
 
-def picks(U, h, a, v, od):
+def devig(quote):
+    q = [num(x) for x in quote]
+    if any(x is None for x in q):
+        return None
+    inv = [1 / x for x in q]
+    t = sum(inv)
+    return [x / t for x in inv]
+
+
+def market(od):
+    """Probabilita' del mercato (quote senza margine): [1, X, 2, Over 2,5, Gol] con None dove mancano."""
+    m = devig([od.get("home_win"), od.get("draw"), od.get("away_win")]) or [None] * 3
+    ou = devig([od.get("over_25_goals"), od.get("under_25_goals")])
+    bt = devig([od.get("btts_yes"), od.get("btts_no")])
+    return m + [ou[0] if ou else None, bt[0] if bt else None]
+
+
+def combine(U, vm, mk):
+    """Mix tra modello e mercato; i pesi sono tarati dal backtest."""
+    def part(idx, w):
+        m = [mk[i] for i in idx]
+        if vm and all(x is not None for x in m):
+            return [w * a + (1 - w) * vm[i] for a, i in zip(m, idx)]
+        if vm:
+            return [vm[i] for i in idx]
+        return m if all(x is not None for x in m) else None
+    p1, po, pb = part((0, 1, 2), U.W_1X2), part((3,), U.W_OU), part((4,), (U.W_1X2 + U.W_OU) / 2)
+    if p1 is None:
+        return None
+    s = sum(p1)
+    return [p1[0] / s, p1[1] / s, p1[2] / s, po[0] if po else None, pb[0] if pb else None]
+
+
+def picks(U, h, a, v, od, vm=None):
     H, D, A, o, b = v
-    s = H + D + A
-    H, D, A = H / s, D / s, A / s
     P = [["1 " + h, "Esito finale", H, num(od.get("home_win")), "1"], ["X", "Esito finale", D, num(od.get("draw")), "X"],
          ["2 " + a, "Esito finale", A, num(od.get("away_win")), "2"], ["1X", "Doppia chance", H + D, None, "1X"],
-         ["X2", "Doppia chance", D + A, None, "X2"], ["12", "Doppia chance", H + A, None, "12"],
-         ["Over 2,5", "Under/Over", o, num(od.get("over_25_goals")), "O"], ["Under 2,5", "Under/Over", 1 - o, num(od.get("under_25_goals")), "U"],
-         ["Gol", "Gol/No Gol", b, num(od.get("btts_yes")), "G"], ["No Gol", "Gol/No Gol", 1 - b, num(od.get("btts_no")), "NG"]]
+         ["X2", "Doppia chance", D + A, None, "X2"], ["12", "Doppia chance", H + A, None, "12"]]
+    if o is not None:
+        P += [["Over 2,5", "Under/Over", o, num(od.get("over_25_goals")), "O"], ["Under 2,5", "Under/Over", 1 - o, num(od.get("under_25_goals")), "U"]]
+    if b is not None:
+        P += [["Gol", "Gol/No Gol", b, num(od.get("btts_yes")), "G"], ["No Gol", "Gol/No Gol", 1 - b, num(od.get("btts_no")), "NG"]]
     rd = lambda x: round(x, 4)
-    cands = [x for x in P if x[3]]
-    val = lambda x: x[2] * x[3] - 1
+    mp = {}                       # la "consigliata" confronta il solo modello con le quote del mercato
+    if vm:
+        s = sum(vm[:3])
+        mp = {"1": vm[0] / s, "X": vm[1] / s, "2": vm[2] / s, "O": vm[3], "U": 1 - vm[3], "G": vm[4], "NG": 1 - vm[4]}
+    cands = [(x, mp[x[4]]) for x in P if x[3] and mp.get(x[4]) is not None]
+    val = lambda c: c[1] * c[0][3] - 1
     best = max(cands, key=val, default=None)
     weak = False
-    if not (best and val(best) >= U.MIN_VALUE and best[2] >= U.MIN_PROB):
-        c2 = [x for x in cands if x[2] >= U.MIN_PROB]
+    if not (best and val(best) >= U.MIN_VALUE and best[1] >= U.MIN_PROB):
+        c2 = [c for c in cands if c[1] >= U.MIN_PROB]
         best, weak = (max(c2, key=val) if c2 else None), True
     rec = None
     if best:
-        rec = {"label": best[0], "key": best[4], "market": best[1], "p": rd(best[2]), "odd": best[3], "v": rd(val(best)), "weak": weak}
+        rec = {"label": best[0][0], "key": best[0][4], "market": best[0][1], "p": rd(best[1]), "odd": best[0][3], "v": rd(val(best)), "weak": weak}
     t = max(P, key=lambda x: x[2])
     core = [x for x in P if x[1] in ("Esito finale", "Under/Over", "Gol/No Gol")]
     return {"pk": [[x[0], x[1], rd(x[2]), x[3]] for x in sorted(P, key=lambda x: -x[2])], "rec": rec,
@@ -184,19 +221,22 @@ def build(U, today, key, models):
         name, ctry = L.get("name") or f"Lega {e['league_id']}", L.get("country") or ""
         code = FD.get((name, ctry))
         h, a = e["home_team"], e["away_team"]
-        vecs = [v for v in (ours(U, models, rev, code, h, a) if code else None, theirs(preds.get(e["id"], {}))) if v]
-        if not vecs:
-            continue
-        v = [sum(x[i] for x in vecs) / len(vecs) for i in range(5)]
         od = ((odds.get(e["id"]) or {}).get("odds")) or {}
+        vecs = [v for v in (ours(U, models, rev, code, h, a) if code else None, theirs(preds.get(e["id"], {}))) if v]
+        mk = market(od)
+        vm = [sum(x[i] for x in vecs) / len(vecs) for i in range(5)] if vecs else None
+        v = combine(U, vm, mk)
+        if v is None:
+            continue
         n_odds += bool(od)
         n_ours += bool(code and ours(U, models, rev, code, h, a))
         d = when(e["event_date"])
         it, fl = C.get(ctry, (ctry, ""))
         rec = {"c": f"b{e['league_id']}", "co": it, "fl": flag(fl), "lg": name + (" (F)" if L.get("is_women") else ""),
                "d": d.date().isoformat(), "t": d.strftime("%H:%M"), "ts": int(d.timestamp()), "h": h, "a": a, "hl": None, "al": None,
-               "src": "nostro modello + BSD" if len(vecs) == 2 else ("nostro modello" if code and ours(U, models, rev, code, h, a) else "BSD"),
-               **picks(U, h, a, v, od)}
+               "src": ("mercato + " if vm and mk[0] is not None else "") + ("nostro modello + BSD" if len(vecs) == 2 else ("nostro modello" if code and ours(U, models, rev, code, h, a) else "BSD")),
+               "pv": [None if x is None else round(x, 4) for x in v], "mk": [None if x is None else round(x, 4) for x in mk],
+               **picks(U, h, a, v, od, vm)}
         out.append(rec)
     res = {}
     try:      # risultati recenti per verificare le scommesse passate
