@@ -121,6 +121,22 @@ def ours(U, models, rev, code, h, a):
     return [g["H"], g["D"], g["A"], g["O"], g["B"]]
 
 
+def lam_ours(U, models, rev, code, h, a):
+    m = models.get(code)
+    if not m:
+        return None
+    h2, a2 = mapteam(h, m[0], rev), mapteam(a, m[0], rev)
+    return U.predict(m, h2, a2, {})["lam"] if h2 and a2 else None
+
+
+def xg_theirs(mk):
+    try:
+        g = mk["expected_goals"]
+        return [float(g["home"]), float(g["away"])] if float(g["home"]) > 0 and float(g["away"]) > 0 else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def theirs(mk):
     try:
         r, ou, b = mk["match_result"], mk["over_under"], mk["btts"]
@@ -192,7 +208,7 @@ def picks(U, h, a, v, od, vm=None):
             "conf": rd(max(x[2] for x in core)), "top": {"label": t[0], "market": t[1], "p": rd(t[2]), "key": t[4]}}
 
 
-def build(U, today, key, models):
+def build(U, today, key, models, htp=None):
     end = today + timedelta(days=HORIZON)
     leagues = {x["id"]: x for x in pages("leagues/", key, 4) if isinstance(x, dict) and "id" in x}
     ev = [e for e in pages("events/", key, date_from=today.isoformat(), date_to=end.isoformat())
@@ -230,12 +246,15 @@ def build(U, today, key, models):
             continue
         n_odds += bool(od)
         n_ours += bool(code and ours(U, models, rev, code, h, a))
+        lam = lam_ours(U, models, rev, code, h, a) if code else None
+        lam = lam or xg_theirs(preds.get(e["id"], {}))
+        x1t = round(U.ht_prob(lam[0], lam[1], (htp or {}).get(code)), 4) if lam else None
         d = when(e["event_date"])
         it, fl = C.get(ctry, (ctry, ""))
         rec = {"c": f"b{e['league_id']}", "co": it, "fl": flag(fl), "lg": name + (" (F)" if L.get("is_women") else ""),
                "d": d.date().isoformat(), "t": d.strftime("%H:%M"), "ts": int(d.timestamp()), "h": h, "a": a, "hl": None, "al": None,
                "src": ("mercato + " if vm and mk[0] is not None else "") + ("nostro modello + BSD" if len(vecs) == 2 else ("nostro modello" if code and ours(U, models, rev, code, h, a) else "BSD")),
-               "pv": [None if x is None else round(x, 4) for x in v], "mk": [None if x is None else round(x, 4) for x in mk],
+               "x1t": x1t, "pv": [None if x is None else round(x, 4) for x in v], "mk": [None if x is None else round(x, 4) for x in mk],
                **picks(U, h, a, v, od, vm)}
         out.append(rec)
     res = {}
@@ -243,7 +262,8 @@ def build(U, today, key, models):
         for e in pages("events/", key, 3, status="finished", date_from=(today - timedelta(days=4)).isoformat(), date_to=today.isoformat()):
             if e.get("home_score") is not None and e.get("away_score") is not None:
                 res.setdefault((f"b{e['league_id']}", e["home_team"], e["away_team"]), []).append(
-                    (when(e["event_date"]).date(), int(e["home_score"]), int(e["away_score"])))
+                    (when(e["event_date"]).date(), int(e["home_score"]), int(e["away_score"]),
+                     [int(e["home_score_ht"]), int(e["away_score_ht"])] if e.get("home_score_ht") is not None and e.get("away_score_ht") is not None else None))
     except Exception as e:
         print("bsd: risultati non disponibili", e)
     print(f"bsd: {len(ev)} partite, {len(out)} con pronostico, {n_odds} con quote, {n_ours} col nostro modello, {len(res)} risultati")

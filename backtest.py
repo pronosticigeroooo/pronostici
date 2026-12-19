@@ -46,7 +46,7 @@ def probs(pr):
 def run_league(rows, v):
     rows.sort(key=lambda x: x["d"])
     test = [x for x in rows if x["s"] in (1, 2)]
-    out, model, last = [], None, None
+    out, model, last, par = [], None, None, None
     for x in test:
         if last is None or (x["d"] - last).days >= 14:      # il modello si ricalcola ogni 2 settimane
             lo = x["d"] - timedelta(days=365 * v["years"])
@@ -54,9 +54,14 @@ def run_league(rows, v):
             if len(train) < 100:
                 continue
             model, last = U.fit(U.obs(train, v["shots"]), v["xi"]), x["d"]
+            par = U.fit_ht(train, model)
         if model is None or x["h"] not in model[0] or x["a"] not in model[0]:
             continue
-        out.append((x, U.predict(model, x["h"], x["a"], x["r"])))
+        pr = U.predict(model, x["h"], x["a"], x["r"])
+        a, b2 = U.num(x["r"], "HTHG"), U.num(x["r"], "HTAG")
+        if par and a is not None and b2 is not None:
+            pr["ht"] = (U.ht_prob(pr["lam"][0], pr["lam"][1], par), par["base"], int(a == b2))
+        out.append((x, pr))
     return out
 
 
@@ -161,9 +166,29 @@ def table(head, rows):
     return f"<div style='overflow-x:auto'><table><tr>{h}</tr>{r}</table></div>"
 
 
+def ht_report(rows):
+    """Valutazione del pronostico X al primo tempo: errore rispetto alla media del campionato e affidabilita' per fascia."""
+    if len(rows) < 200:
+        return ""
+    n = len(rows)
+    bm = sum((p - y) ** 2 for p, _, y in rows) / n
+    bb = sum((b - y) ** 2 for _, b, y in rows) / n
+    bands = [(0, .40), (.40, .45), (.45, .50), (.50, .55), (.55, 1.01)]
+    t = []
+    for lo, hi in bands:
+        g = [(p, y) for p, _, y in rows if lo <= p < hi]
+        t.append([f"{int(lo * 100)}-{min(int(hi * 100), 100)}%", len(g), f"{100 * sum(p for p, _ in g) / len(g):.0f}%" if g else "-",
+                  f"{100 * sum(y for _, y in g) / len(g):.0f}%" if g else "-"])
+    hi = [(p, y) for p, _, y in rows if p >= .50]
+    txt = (f"<h2>X al primo tempo (X 1T)</h2><p>Su {n} partite: errore del modello <b>{bm:.4f}</b> contro <b>{bb:.4f}</b> di chi indicasse sempre la media del campionato (più basso = meglio). "
+           f"X uscita nel <b>{100 * sum(y for _, _, y in rows) / n:.0f}%</b> delle partite; con probabilità stimata dal 50% in su: <b>{len(hi)}</b> partite, X nel "
+           f"<b>{(100 * sum(y for _, y in hi) / len(hi)) if hi else 0:.0f}%</b>.</p>")
+    return txt + table(["Fascia stimata", "Partite", "Stimata", "Uscita"], t)
+
+
 def main():
     data = load_all(date.today())
-    out, allrows = {}, []
+    out, allrows, htrows = {}, [], []
     for name, v in VARIANTS.items():
         tot, rows = new(), []
         last = name == list(VARIANTS)[-1]
@@ -174,6 +199,7 @@ def main():
             s = stats(res)
             if last:
                 allrows += collect(res)
+                htrows += [pr["ht"] for _, pr in res if "ht" in pr]
             merge(tot, s)
             co, lg = U.LEAGUES[c]
             rows.append(line(f"{co} - {lg}", s))
@@ -206,7 +232,7 @@ table{{border-collapse:collapse;width:100%;font-size:.82rem}}td,th{{padding:5px 
 .v{{background:#e3f6ec;padding:10px;border-radius:8px}}</style></head><body>
 <h1>Backtest (ultime 2 stagioni concluse)</h1><p class="v"><b>{verdict}</b></p>
 <p>Brier: più basso = previsioni migliori. Esito: % di 1X2 indovinati. Giocate: quelle che l'app avrebbe consigliato, puntata 1 e quote medie di mercato. ROI: profitto medio per puntata.</p>
-{calhtml}<h2>Confronto</h2>{table(head, [line(n, out[n][0]) for n in names])}
+{calhtml}{ht_report(htrows)}<h2>Confronto</h2>{table(head, [line(n, out[n][0]) for n in names])}
 <h2>Dettaglio per campionato ({names[1]})</h2>{table(head, r1)}
 <h2>Affidabilità delle percentuali ({names[1]})</h2><p>Per la scommessa a probabilità più alta di ogni partita: la % stimata dovrebbe somigliare alla % realmente vinta.</p>
 {table(["Fascia", "Partite", "Stimata", "Vinta"], cal)}</body></html>"""

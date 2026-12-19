@@ -252,6 +252,49 @@ def predict_l(lh, la, h, a, r):
     }
 
 
+HT_DEFAULT = {"fh": 0.44, "fa": 0.44, "shift": 0.0}   # quota di gol del 1T e correzione (valori di partenza)
+
+
+def ht_prob(lh, la, par=None):
+    """Probabilita' di X al primo tempo: gol del 1T = quota dei gol finali, poi correzione sul tasso reale di X."""
+    par = par or HT_DEFAULT
+    l1, l2 = lh * par["fh"], la * par["fa"]
+    p = min(max(sum(pois(l1, k) * pois(l2, k) for k in range(9)), 1e-6), 1 - 1e-6)
+    z = math.log(p / (1 - p)) + par.get("shift", 0.0)
+    return 1 / (1 + math.exp(-z))
+
+
+def fit_ht(rows, model, xi=XI):
+    """Parametri del primo tempo di un campionato, dai gol del 1T degli ultimi anni (colonne HTHG/HTAG)."""
+    pts = []
+    for x in rows:
+        a, b = num(x["r"], "HTHG"), num(x["r"], "HTAG")
+        if a is None or b is None or a > x["hg"] or b > x["ag"]:
+            continue
+        pts.append((x, int(a), int(b)))
+    if len(pts) < 150:
+        return None
+    last = max(x["d"] for x, _, _ in pts)
+    W = [math.exp(-xi * (last - x["d"]).days) for x, _, _ in pts]
+    sf = sum(w * x["hg"] for w, (x, _, _) in zip(W, pts))
+    af = sum(w * x["ag"] for w, (x, _, _) in zip(W, pts))
+    if sf <= 0 or af <= 0:
+        return None
+    fh = sum(w * a for w, (_, a, _) in zip(W, pts)) / sf
+    fa = sum(w * b for w, (_, _, b) in zip(W, pts)) / af
+    at, de, mu, ha = model
+    tw = sw = sd = 0.0
+    for w, (x, a, b) in zip(W, pts):
+        if x["h"] not in at or x["a"] not in at:
+            continue
+        p = ht_prob(mu * ha * at[x["h"]] * de[x["a"]], mu * at[x["a"]] * de[x["h"]], {"fh": fh, "fa": fa, "shift": 0.0})
+        tw += w; sw += w * p; sd += w * (a == b)
+    if tw <= 0:
+        return None
+    mp, base = min(max(sw / tw, 1e-4), 1 - 1e-4), min(max(sd / tw, 1e-4), 1 - 1e-4)
+    return {"fh": fh, "fa": fa, "shift": math.log(base / (1 - base)) - math.log(mp / (1 - mp)), "base": base, "n": len(pts)}
+
+
 def local_time(d, t):
     try:
         hh, mm = map(int, t.split(":"))
@@ -323,23 +366,29 @@ def update_history(out, res, today, extra_res=None):
     for x in out:
         i = f"{x['c']}|{x['d']}|{x['h']}|{x['a']}"
         if x["d"] > t0 or i not in hist:      # fino al giorno prima la previsione si aggiorna, poi si congela
-            hist[i] = {k: x.get(k) for k in ("c", "co", "fl", "lg", "d", "t", "h", "a", "top", "hl", "al", "pv", "mk")}
+            hist[i] = {k: x.get(k) for k in ("c", "co", "fl", "lg", "d", "t", "h", "a", "top", "hl", "al", "pv", "mk", "x1t")}
     idx = {}
     for c, ms in res.items():
         for x in ms:
-            idx.setdefault((c, x["h"], x["a"]), []).append((x["d"], x["hg"], x["ag"]))
+            a, b = num(x["r"], "HTHG"), num(x["r"], "HTAG")
+            idx.setdefault((c, x["h"], x["a"]), []).append((x["d"], x["hg"], x["ag"], [int(a), int(b)] if a is not None and b is not None else None))
     for k, v in (extra_res or {}).items():
         idx.setdefault(k, []).extend(v)
     for i in list(hist):
         e = hist[i]
         if e["d"] < (today - timedelta(days=120)).isoformat():
             del hist[i]
-        elif e.get("res") is None and e["d"] <= t0:
+        elif e["d"] <= t0 and (e.get("res") is None or (e.get("ht") is None and e.get("x1t") is not None)):
             ed = date.fromisoformat(e["d"])
-            for d, hg, ag in idx.get((e["c"], e["h"], e["a"]), []):
+            for t in idx.get((e["c"], e["h"], e["a"]), []):
+                d, hg, ag = t[:3]
+                ht = t[3] if len(t) > 3 else None
                 if abs((d - ed).days) <= 1:
-                    e["res"] = [hg, ag]
-                    e["won"] = won(e["top"]["key"], hg, ag)
+                    if e.get("res") is None:
+                        e["res"] = [hg, ag]
+                        e["won"] = won(e["top"]["key"], hg, ag)
+                    if ht:
+                        e["ht"] = ht
                     break
     json.dump(hist, open(HIST_FILE, "w", encoding="utf-8"), ensure_ascii=False)
     return hist
@@ -366,12 +415,13 @@ def main():
     today = date.today()
     res = load_results(today)
     models = {c: fit(obs(ms, USE_SHOTS)) for c, ms in res.items() if len(ms) >= 30}
+    htp = {c: p for c in models for p in [fit_ht(res[c], models[c])] if p}   # parametri del primo tempo per campionato
     out, extra_res, used_bsd = [], {}, False
     key = os.environ.get("BSD_KEY", "").strip()
     if key:                                # fonte principale: calendario mondiale, quote e assenti
         try:
             import bsd
-            out, extra_res = bsd.build(sys.modules[__name__], today, key, models)
+            out, extra_res = bsd.build(sys.modules[__name__], today, key, models, htp)
             used_bsd = bool(out)
         except Exception as e:
             print("bsd: saltato, uso le fonti di riserva:", e)
@@ -383,7 +433,9 @@ def main():
             if not m or h not in m[0] or a not in m[0] or d < today:
                 continue
             co, lg = LEAGUES[c]
-            out.append({"c": c, "co": co, "lg": lg, "d": d.isoformat(), "t": t, "h": h, "a": a, **predict(m, h, a, r)})
+            x = {"c": c, "co": co, "lg": lg, "d": d.isoformat(), "t": t, "h": h, "a": a, **predict(m, h, a, r)}
+            x["x1t"] = round(ht_prob(x["lam"][0], x["lam"][1], htp.get(c)), 4)
+            out.append(x)
         logos = load_logos({(x["h"], x["co"]) for x in out} | {(x["a"], x["co"]) for x in out})
         for x in out:
             x["hl"], x["al"] = logos.get(x["h"]) or None, logos.get(x["a"]) or None
@@ -397,6 +449,9 @@ def main():
                     "" if x["co"] in TOP or x["co"] == "Europa" else x["co"],
                     list(LEAGUES).index(x["c"]) if x["c"] in LEAGUES else 99, x["lg"], x["d"], x["t"])
     for x in out:
+        lam = x.pop("lam", None)
+        if x.get("x1t") is None and lam:
+            x["x1t"] = round(ht_prob(lam[0], lam[1]), 4)
         if x.get("ts") is None:
             x["ts"] = mk_ts(x["d"], x["t"])
     out.sort(key=sk)

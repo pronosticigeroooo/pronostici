@@ -40,6 +40,13 @@ summary::-webkit-details-marker{display:none}
 .chip.g{background:var(--okbg);color:var(--ok)}.chip.r{background:#fde8e8;color:var(--red)}.chip.b{background:#e8eef9;color:#2f5fb3}
 .sr{cursor:pointer}
 .mname{width:100%;height:42px;border:1px solid var(--bd);border-radius:8px;padding:0 10px;font-size:1rem;margin:6px 0}
+.lhb{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;background:none;border:0;border-bottom:1px solid var(--bd);text-align:left;color:var(--tx);cursor:pointer;min-height:46px;font-size:.9rem;font-weight:700}
+.lhb i{font-style:normal;font-weight:400;color:var(--mu)}
+.lhb .cn{display:flex;align-items:center;gap:8px;color:var(--mu);font-weight:400;font-size:.85rem}
+.lhb em{font-style:normal;transition:transform .15s}
+.acc.open .lhb em{transform:rotate(180deg)}
+.acc:not(.open) .lb{display:none}
+.acc:not(.open) .lhb{border-bottom:0}
 .nock{grid-template-columns:46px minmax(0,1fr) auto}
 .bx2{display:flex;align-items:center;gap:6px}
 .sm3{display:grid;grid-template-columns:28px 46px minmax(0,1fr);gap:8px;align-items:center;padding:10px}
@@ -106,7 +113,7 @@ summary::-webkit-details-marker{display:none}
 <body>
 <header class="top"><div class="in">
 <img id="logo" class="logo" alt="Pronostici Calcio" hidden><h1 id="ttl">Pronostici Calcio</h1>
-<nav class="tabs"><button class="tb on" data-m="next">Partite</button><button class="tb" id="tsel" data-m="sel" hidden>Selezionate <span id="nsel"></span></button><button class="tb" data-m="done">Risultati</button><button class="tb" data-m="mas">Masaniello</button></nav>
+<nav class="tabs"><button class="tb on" data-m="next">Partite</button><button class="tb" data-m="x1">X 1T</button><button class="tb" id="tsel" data-m="sel" hidden>Selezionate <span id="nsel"></span></button><button class="tb" data-m="done">Risultati</button><button class="tb" data-m="mas">Masaniello</button></nav>
 </div></header>
 <main>
 <div id="demo"></div>
@@ -147,7 +154,8 @@ const newSeries=()=>({id:uid(),name:"Sequenza "+(MS.list.length+1),cap:100,n:5,k
 const curS=()=>MS.list.find(x=>x.id===sel);
 const PS=30,LIVE_MIN=150,SHOW_SEL=false;   // SHOW_SEL=true riattiva spunte, menu dei pronostici e scheda Selezionate
 if(SHOW_SEL)$("tsel").hidden=false;
-let mode="next",sel="",lg="",page=1,LIVE={},LIVE_RAW="";
+let mode="next",sel="",lg="",page=1,LIVE={},LIVE_RAW="",OPENLG="";
+const isDay=()=>mode==="next"||mode==="x1",X1_HI=0.50;
 if(LOGO.indexOf("data:")===0){$("logo").src=LOGO;$("logo").hidden=false;$("ttl").hidden=true}
 if(DATA.demo)$("demo").innerHTML='<div class="demo">Anteprima con squadre e dati inventati. Online vedrai i dati reali.</div>';
 $("foot").textContent="Ultimo aggiornamento dati: "+DATA.updated;
@@ -189,7 +197,7 @@ function pkFromPv(e){
 const HAVE=new Set(NEXT.map(mid));
 const ALLM=NEXT.concat(DONE.filter(e=>!HAVE.has(mid(e))).map(e=>({...e,pk:pkFromPv(e)})));   // prossime + partite già giocate (cronologia)
 const nxt=()=>ALLM;
-const cur=()=>mode==="next"?nxt():DONE;
+const cur=()=>isDay()?nxt():DONE;
 const datesOf=()=>[...new Set(cur().map(m=>m.d))].sort();
 function firstDay(){const ds=datesOf(),t=today();return ds.find(d=>d>=t)||ds[ds.length-1]||""}
 
@@ -231,6 +239,7 @@ function rowSel(x){
   return `<div class="mw"><div class="sm3"><button class="ck on" data-id="${esc(x.id)}" aria-label="Togli dalle selezionate">✓</button><span class="tm">${dshort(x.d)}<br>${x.t||""}${st.s==="live"?`<em class="live">${st.ht?"INT":"LIVE"}</em>`:""}</span><span class="tt">${team(x.h,x.hl,sc[0])}${team(x.a,x.al,sc[1])}<span class="ll">${x.fl||flag(x.co)} ${esc(x.lg)}</span></span></div>${selBox(x)}${st.s!=="up"&&!x.res?'<div class="mu pd">In attesa del risultato…</div>':""}</div>`;
 }
 const grp=a=>{const g=[];a.forEach(m=>{let x=g.find(y=>y.c===m.c);if(!x)g.push(x={c:m.c,co:m.co,lg:m.lg,fl:m.fl,ms:[]});x.ms.push(m)});return g};
+const acc=(x,f)=>`<div class="lg acc${OPENLG===x.c?" open":""}" data-lg="${esc(x.c)}"><button class="lh lhb" data-lg="${esc(x.c)}"><span>${x.fl||flag(x.co)} ${esc(x.lg)} <i>${x.co?"· "+esc(x.co):""}</i></span><span class="cn">${x.ms.length}<em>▾</em></span></button><div class="lb">${x.ms.map(f).join("")}</div></div>`;
 const card=(x,f)=>`<div class="lg"><div class="lh">${x.fl||flag(x.co)} ${esc(x.lg)} <span>${x.co?"· "+esc(x.co):""}</span></div>${x.ms.map(f).join("")}</div>`;
 function mine(){
   if(!SHOW_SEL)return"";
@@ -265,6 +274,34 @@ function renderSel(){
   $("pg").innerHTML="";
   if(!arr.length){$("list").innerHTML='<div class="mu">Nessuna partita selezionata. Tocca la ✓ accanto a una partita per tenerla d’occhio, poi scegli il tuo pronostico.</div>';return}
   $("list").innerHTML=(up.length?`<div class="sec">In programma</div><div class="lg">${up.map(rowSel).join("")}</div>`:"")+(past.length?`<div class="sec">Iniziate o terminate</div><div class="lg">${past.map(rowSel).join("")}</div>`:"");
+}
+function row1(m,sl){
+  const dn=DM[mid(m)],ht=m.ht||(dn&&dn.ht)||null,st=state(m),sc=ht?ht:[null,null];
+  const dot=ht?`<i class="dot${ht[0]===ht[1]?"":" l"}"></i>`:"";
+  const badge=`<span class="bx2">${dot}<span class="rec"><b>X 1T</b><small>${pc(m.x1t)}</small></span></span>`;
+  const pk=`<div class="pk"><span>X al primo tempo <small>pareggio dopo 45′</small></span><i></i><b>${pc(m.x1t)}</b></div><div class="pk"><span>Altro risultato al primo tempo</span><i></i><b>${pc(1-m.x1t)}</b></div>`;
+  return `<div class="mw"><details class="m" data-id="${esc(mid(m))}"><summary class="nock">${tmCol(m,st)}<span class="tt">${team(m.h,m.hl,sc[0])}${team(m.a,m.al,sc[1])}${sl?`<span class="ll">${m.fl||flag(m.co)} ${esc(m.lg)}</span>`:""}</span>${badge}</summary><div class="dt">${pk}</div></details></div>`;
+}
+function x1Card(){
+  const g=DONE.filter(e=>e.ht&&typeof e.x1t==="number");
+  if(!g.length)return '<div class="card0"><b>Monitoraggio X 1T</b><div class="mu">I risultati del primo tempo si raccolgono partita dopo partita: qui comparirà la percentuale di X realmente uscite.</div></div>';
+  const st=a=>a.length?`${a.length} partite · X uscita nel <b>${pc(a.filter(e=>e.ht[0]===e.ht[1]).length/a.length)}</b> (prevista ${pc(a.reduce((s,e)=>s+e.x1t,0)/a.length)})`:"nessuna partita";
+  return `<div class="card0"><b>Monitoraggio X 1T</b><div>Tutte: ${st(g)}</div><div>Dal ${pc(X1_HI)} in su: ${st(g.filter(e=>e.x1t>=X1_HI))}</div></div>`;
+}
+function renderX1(){
+  const base=nxt().filter(m=>typeof m.x1t==="number"&&m.d===sel&&(!lg||m.c===lg));
+  const htOf=m=>m.ht||(DM[mid(m)]&&DM[mid(m)].ht)||null;
+  const fin=base.filter(m=>htOf(m)),hit=fin.filter(m=>{const h=htOf(m);return h[0]===h[1]}).length;
+  $("sum").textContent=base.length?`${base.length} partite`+(fin.length?` · X uscita in ${hit} su ${fin.length} (${pc(hit/fin.length)})`:""):"";
+  const head=page===1?x1Card():"";
+  if(!base.length){$("pg").innerHTML="";$("list").innerHTML=head+'<div class="mu">Nessuna partita per questa selezione.</div>';return}
+  const top=base.filter(m=>m.x1t>=X1_HI).sort((a,b)=>b.x1t-a.x1t).slice(0,15),used=new Set(top),rest=base.filter(m=>!used.has(m));
+  const flat=top.map(m=>({m,r:1})).concat(rest.map(m=>({m,r:0})));
+  const [a,b]=pager(flat.length),sl=flat.slice(a,b),rs=sl.filter(x=>x.r).map(x=>x.m),os=sl.filter(x=>!x.r).map(x=>x.m);
+  let h=head;
+  if(rs.length)h+=`<div class="sec">X 1T più probabili</div><div class="lg">${rs.map(m=>row1(m,true)).join("")}</div>`;
+  if(os.length)h+=`<div class="sec">${top.length?"Altre partite":"Partite"}</div>`+grp(os).map(x=>{x.ms.sort((p,q)=>q.x1t-p.x1t);return acc(x,m=>row1(m,false))}).join("");
+  $("list").innerHTML=h;
 }
 function renderDone(){
   const all=DONE.filter(m=>!lg||m.c===lg).sort((a,b)=>b.d<a.d?-1:b.d>a.d?1:0);
@@ -332,10 +369,11 @@ function renderMas(){
 }
 function render(){
   nsel();grade();
-  $("fr").hidden=mode==="sel"||mode==="mas";$("nv").hidden=mode!=="next";
+  $("fr").hidden=mode==="sel"||mode==="mas";$("nv").hidden=!isDay();
   if(mode==="sel")return renderSel();
   if(mode==="mas")return renderMas();
   if(mode==="done")return renderDone();
+  if(mode==="x1")return renderX1();
   const ms=nxt().filter(m=>m.d===sel&&(!lg||m.c===lg));
   $("sum").textContent=ms.length?`${ms.length} partite`:"";
   if(!ms.length){$("pg").innerHTML="";$("list").innerHTML='<div class="mu">Nessuna partita per questa selezione.</div>';return}
@@ -345,7 +383,7 @@ function render(){
   const [a,b]=pager(flat.length),sl=flat.slice(a,b),rs=sl.filter(x=>x.r).map(x=>x.m),os=sl.filter(x=>!x.r).map(x=>x.m);
   let h="";
   if(rs.length)h+=`<div class="sec">Giocate consigliate</div><div class="lg">${rs.map(m=>row(m,true)).join("")}</div>`;
-  if(os.length)h+=`<div class="sec">${recs.length?"Altre partite":"Partite"}</div>`+grp(os).map(x=>card(x,m=>row(m,false))).join("");
+  if(os.length)h+=`<div class="sec">${recs.length?"Altre partite":"Partite"}</div>`+grp(os).map(x=>acc(x,m=>row(m,false))).join("");
   $("list").innerHTML=h;
 }
 function renderKeep(){
@@ -383,6 +421,7 @@ function masAct(b){
   S.upd=Date.now();saveM();renderMas();
 }
 $("list").addEventListener("click",e=>{
+  const hb=e.target.closest(".lhb");if(hb){OPENLG=OPENLG===hb.dataset.lg?"":hb.dataset.lg;renderKeep();return}
   const c=e.target.closest(".ck");if(c){e.preventDefault();e.stopPropagation();toggle(c.dataset.id);return}
   const b=e.target.closest("[data-act]");if(b)masAct(b)});
 $("list").addEventListener("change",e=>{
@@ -405,10 +444,10 @@ $("pv").onclick=()=>{if($("pv").disabled)return;sel=addD(sel,-1);page=1;nav();dr
 $("nx").onclick=()=>{if($("nx").disabled)return;sel=addD(sel,1);page=1;nav();drawDays();render()};
 $("dp").onchange=e=>{if(e.target.value){sel=e.target.value;page=1;nav();drawDays();render()}};
 $("dp").onclick=e=>{if(!("ontouchstart" in window)){try{e.target.showPicker()}catch(_){}}};
-$("lg").onchange=e=>{lg=e.target.value;page=1;nav();render()};
+$("lg").onchange=e=>{lg=e.target.value;OPENLG=lg;page=1;nav();render()};
 document.querySelector(".tabs").onclick=e=>{const b=e.target.closest(".tb");if(!b)return;
   mode=b.dataset.m;lg="";page=1;document.querySelectorAll(".tb").forEach(t=>t.classList.toggle("on",t===b));
-  sel=mode==="next"?firstDay():"";nav();draw();window.scrollTo(0,0)};
+  sel=isDay()?firstDay():"";OPENLG="";nav();draw();window.scrollTo(0,0)};
 function nav(push){
   const h="#/"+mode+"/"+(sel||"-")+"/"+page+(lg?"/"+encodeURIComponent(lg):"");
   try{if(push===false||location.hash===h)history.replaceState(null,"",h);else history.pushState(null,"",h)}catch(e){}
@@ -416,19 +455,19 @@ function nav(push){
 function readHash(){
   const p=(location.hash||"").replace(/^#\/?/,"").split("/");
   if(!p[0])return false;
-  mode=["next","done","mas","sel"].includes(p[0])?p[0]:"next";if(mode==="sel"&&!SHOW_SEL)mode="next";
+  mode=["next","x1","done","mas","sel"].includes(p[0])?p[0]:"next";if(mode==="sel"&&!SHOW_SEL)mode="next";
   sel=p[1]&&p[1]!=="-"?p[1]:"";page=+p[2]||1;lg=p[3]?decodeURIComponent(p[3]):"";return true;
 }
 const setTabs=()=>document.querySelectorAll(".tb").forEach(x=>x.classList.toggle("on",x.dataset.m===mode));
-window.addEventListener("popstate",()=>{readHash();if(mode==="next"&&!sel)sel=firstDay();setTabs();draw();window.scrollTo(0,0)});
+window.addEventListener("popstate",()=>{readHash();if(isDay()&&!sel)sel=firstDay();setTabs();draw();window.scrollTo(0,0)});
 async function pollLive(){
   try{const r=await fetch("live.json?t="+Date.now(),{cache:"no-store"});if(!r.ok)return;const t=await r.text();if(t===LIVE_RAW)return;
-    LIVE_RAW=t;LIVE=JSON.parse(t).events||{};if(mode==="next"||mode==="sel")renderKeep()}catch(e){}
+    LIVE_RAW=t;LIVE=JSON.parse(t).events||{};if(isDay()||mode==="sel")renderKeep()}catch(e){}
 }
 const playing=()=>NEXT.some(m=>m.ts&&m.ts*1000<=Date.now()&&Date.now()<m.ts*1000+LIVE_MIN*60000);
-let n30=0;setInterval(()=>{n30++;if(playing()||n30%10===0)pollLive();if(n30%2===0&&(mode==="next"||mode==="sel"))renderKeep()},30000);
-document.addEventListener("visibilitychange",()=>{if(!document.hidden){pollLive();if(mode==="next"||mode==="sel")renderKeep()}});
-readHash();if(mode==='next'&&(!sel||sel<today()))sel=firstDay();setTabs();nav(false);draw();pollLive();   // all'apertura: sempre oggi
+let n30=0;setInterval(()=>{n30++;if(playing()||n30%10===0)pollLive();if(n30%2===0&&(isDay()||mode==="sel"))renderKeep()},30000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){pollLive();if(isDay()||mode==="sel")renderKeep()}});
+readHash();if(isDay()&&(!sel||sel<today()))sel=firstDay();setTabs();nav(false);draw();pollLive();   // all'apertura: sempre oggi
 </script>
 </body>
 </html>
